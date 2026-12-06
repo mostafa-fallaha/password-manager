@@ -445,7 +445,7 @@ impl OpenSession {
                 .select(Some((selection + 1).min(matching.len().saturating_sub(1)))),
             KeyCode::Home => self.table.select(Some(0)),
             KeyCode::End => self.table.select(Some(matching.len().saturating_sub(1))),
-            KeyCode::Char('/') => self.searching = true,
+            KeyCode::Char('s' | '/') => self.searching = true,
             KeyCode::Esc => {
                 self.search = Input::default();
                 self.table.select(Some(0));
@@ -597,7 +597,7 @@ impl OpenSession {
             }
             Screen::Browse => &[
                 ("↑ ↓", "Select entry"),
-                ("/", "Search entries"),
+                ("s or /", "Search entries"),
                 ("a", "Add entry"),
                 ("e", "Edit entry"),
                 ("d", "Review deletion"),

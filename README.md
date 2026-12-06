@@ -18,7 +18,7 @@ On first launch, enter and confirm a master passphrase. Keep the passphrase some
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ | Select an entry |
-| `/` | Search service, email, and username. Enter applies the filter and Esc clears it. |
+| `s` or `/` | Focus search and type to filter by service, email, or username. Enter applies the filter and Esc clears it. |
 | `a` / `e` | Add or edit an entry. Tab switches fields, Ctrl+U clears the focused field, and Enter saves. |
 | Enter | Reveal the selected entry's password. Enter or Esc hides it. |
 | `d` | Review the selected entry for deletion. Enter confirms and Esc cancels. |
