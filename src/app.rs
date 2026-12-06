@@ -3,7 +3,7 @@ use ratatui::{
     crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Text},
+    text::{Line, Span, Text},
     widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap},
     DefaultTerminal, Frame,
 };
@@ -14,6 +14,12 @@ const FIELD_LABELS: [&str; 4] = ["Service", "Email", "Username", "Password"];
 const MIN_COLUMNS: u16 = 44;
 const MIN_ROWS: u16 = 18;
 const ACCENT: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+const KEY_STYLE: Style = Style::new()
+    .fg(Color::Black)
+    .bg(Color::LightCyan)
+    .add_modifier(Modifier::BOLD);
+
+type Shortcut = (&'static str, &'static str);
 
 pub fn run(
     terminal: &mut DefaultTerminal,
@@ -136,18 +142,19 @@ impl Session {
             );
             return;
         }
+        let shortcuts = shortcut_lines(self.shortcuts(), area.width);
         let [header, body, status, controls] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(2),
-            Constraint::Length(2),
+            Constraint::Length(shortcuts.len() as u16),
         ])
         .areas(area);
         frame.render_widget(Paragraph::new("Password Manager").style(ACCENT), header);
-        let (notice, keys) = match self {
+        let notice = match self {
             Self::Setup(setup) => {
                 setup.draw(frame, body);
-                (setup.error.as_str(), "Tab switch  Enter continue  Esc quit")
+                setup.error.as_str()
             }
             Self::Unlock { input, error, .. } => {
                 render_input(
@@ -158,18 +165,38 @@ impl Session {
                     true,
                     true,
                 );
-                (error.as_str(), "Enter unlock  Esc quit")
+                error.as_str()
             }
             Self::Open(open) => {
                 open.draw(frame, body);
-                (open.notice.as_str(), open.controls())
+                open.notice.as_str()
             }
         };
         message(frame, status, notice);
-        frame.render_widget(
-            Paragraph::new(keys).style(ACCENT).wrap(Wrap { trim: true }),
-            controls,
-        );
+        frame.render_widget(Paragraph::new(Text::from(shortcuts)), controls);
+    }
+
+    fn shortcuts(&self) -> &'static [Shortcut] {
+        match self {
+            Self::Setup(setup) if setup.confirming => &[
+                ("Enter", "Create vault"),
+                ("Tab", "Switch field"),
+                ("Ctrl+U", "Clear field"),
+                ("Esc", "Quit setup"),
+            ],
+            Self::Setup(_) => &[
+                ("Enter", "Go to confirmation"),
+                ("Tab", "Switch field"),
+                ("Ctrl+U", "Clear field"),
+                ("Esc", "Quit setup"),
+            ],
+            Self::Unlock { .. } => &[
+                ("Enter", "Unlock vault"),
+                ("Ctrl+U", "Clear passphrase"),
+                ("Esc", "Quit"),
+            ],
+            Self::Open(open) => open.shortcuts(),
+        }
     }
 }
 
@@ -510,9 +537,9 @@ impl OpenSession {
                 let count = entries.len() - usize::from(*skip_header);
                 let mut text = format!("Import {count} entries from passwords.json?");
                 if has_legacy_header(entries) {
-                    let choice = if *skip_header { "skip" } else { "keep" };
+                    let choice = if *skip_header { "skipped" } else { "kept" };
                     text.push_str(&format!(
-                        "\n\nThe first row matches the old column header.\nSpace toggles the choice. Current choice: {choice}."
+                        "\n\nThe first row matches the old column header and will be {choice}."
                     ));
                 }
                 message(frame, area, &text);
@@ -563,18 +590,73 @@ impl OpenSession {
         frame.render_stateful_widget(table, table_area, &mut self.table);
     }
 
-    fn controls(&self) -> &'static str {
-        match self.screen {
-            Screen::Browse if self.searching => "Enter apply  Esc clear",
-            Screen::Browse => {
-                "↑↓ move  / find  a add  e edit  d delete  Enter reveal  i import  q quit"
+    fn shortcuts(&self) -> &'static [Shortcut] {
+        match &self.screen {
+            Screen::Browse if self.searching => {
+                &[("Enter", "Apply search"), ("Esc", "Clear search")]
             }
-            Screen::Form(_) => "Tab switch field  Ctrl+U clear  Enter save  Esc cancel",
-            Screen::Reveal(_) => "Esc or Enter to hide",
-            Screen::Delete(_) => "Enter delete  Esc cancel",
-            Screen::Import { .. } => "Enter import  Esc cancel",
+            Screen::Browse => &[
+                ("↑ ↓", "Select entry"),
+                ("/", "Search entries"),
+                ("a", "Add entry"),
+                ("e", "Edit entry"),
+                ("d", "Review deletion"),
+                ("Enter", "Show password"),
+                ("i", "Import old entries"),
+                ("q", "Quit"),
+            ],
+            Screen::Form(_) => &[
+                ("Tab / Shift+Tab", "Switch field"),
+                ("Enter", "Save"),
+                ("Ctrl+U", "Clear field"),
+                ("Esc", "Cancel"),
+            ],
+            Screen::Reveal(_) => &[("Esc / Enter", "Hide password")],
+            Screen::Delete(_) => &[("Enter", "Confirm deletion"), ("Esc", "Keep entry")],
+            Screen::Import {
+                entries,
+                skip_header,
+            } if has_legacy_header(entries) => {
+                if *skip_header {
+                    &[
+                        ("Enter", "Import entries"),
+                        ("Space", "Keep header row"),
+                        ("Esc", "Cancel import"),
+                    ]
+                } else {
+                    &[
+                        ("Enter", "Import entries"),
+                        ("Space", "Skip header row"),
+                        ("Esc", "Cancel import"),
+                    ]
+                }
+            }
+            Screen::Import { .. } => &[("Enter", "Import entries"), ("Esc", "Cancel import")],
         }
     }
+}
+
+fn shortcut_lines(shortcuts: &[Shortcut], width: u16) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut line = Line::default();
+    let mut used = 0;
+    for &(key, action) in shortcuts {
+        let key = Span::styled(format!(" {key} "), KEY_STYLE);
+        let action = Span::raw(action);
+        let pair_width = key.width() + 1 + action.width();
+        if used > 0 && used + 2 + pair_width > usize::from(width) {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        if used > 0 {
+            line.spans.push(Span::raw("  "));
+            used += 2;
+        }
+        line.spans.extend([key, Span::raw(" "), action]);
+        used += pair_width;
+    }
+    lines.push(line);
+    lines
 }
 
 fn has_legacy_header(entries: &[PasswordEntry]) -> bool {
